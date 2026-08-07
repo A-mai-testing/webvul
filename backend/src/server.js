@@ -360,11 +360,11 @@ const NMAP_TIMEOUT_MS = Number(process.env.NMAP_TIMEOUT_MS ?? 60000);
 
 function runNmapScan(hostname) {
   return new Promise((resolve) => {
-    // -sT: TCP connect scan (no raw socket needed — works in unprivileged containers)
+    // --unprivileged: tells nmap it cannot use raw sockets (required on Railway/Docker)
+    // -sT: TCP connect scan (the only scan type that works without CAP_NET_RAW)
     // -T4: aggressive timing (faster)
-    // --top-ports 100: scan only the top 100 most common ports instead of 1000
-    // -sV is intentionally omitted — it requires CAP_NET_RAW which Railway does not grant
-    const args = ['-sT', '-T4', '--top-ports', '100', '-oX', '-', hostname];
+    // --top-ports 100: scan only the top 100 most common ports
+    const args = ['--unprivileged', '-sT', '-T4', '--top-ports', '100', '-oX', '-', hostname];
 
     const child = execFile('nmap', args, { timeout: NMAP_TIMEOUT_MS, maxBuffer: 10 * 1024 * 1024 }, async (error, stdout) => {
       if (error) {
