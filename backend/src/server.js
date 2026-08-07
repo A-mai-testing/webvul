@@ -1,11 +1,19 @@
 import axios from 'axios';
 import { execFile } from 'node:child_process';
+import { createRequire } from 'node:module';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import express from 'express';
 import tls from 'node:tls';
 import whois from 'whois-json';
 import { parseStringPromise } from 'xml2js';
+
+// Polyfill WebSocket for Node.js < 21 (required by @supabase/supabase-js v2.110+)
+if (!globalThis.WebSocket) {
+  const require = createRequire(import.meta.url);
+  globalThis.WebSocket = require('ws');
+}
+
 import { createClient } from '@supabase/supabase-js';
 import { startZapScan, getZapScanStatus, getZapAlerts } from './zapApi.js';
 
