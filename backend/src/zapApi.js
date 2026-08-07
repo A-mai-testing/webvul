@@ -17,7 +17,10 @@ export async function startZapScan(targetUrl) {
       params: { url: targetUrl },
       timeout: ZAP_TIMEOUT_MS,
     });
-    return response.data.scan;
+    // ZAP returns { scan: "0" } — the value is the scanId
+    const scanId = response.data.scan;
+    console.log('ZAP scan started, scanId:', scanId, 'raw response:', JSON.stringify(response.data));
+    return scanId;
   } catch (error) {
     throw new Error(`Failed to start ZAP scan: ${error.message}`);
   }
@@ -30,13 +33,18 @@ export async function startZapScan(targetUrl) {
  */
 export async function getZapScanStatus(scanId) {
   try {
+    console.log('Polling ZAP status for scanId:', scanId);
+    // ZAP spider status API accepts the parameter as just 'scanId'
     const response = await axios.get(`${ZAP_API_BASE}/spider/view/status/`, {
-      params: { scanId },
+      params: { scanId: String(scanId) },
       timeout: ZAP_TIMEOUT_MS,
     });
+    console.log('ZAP status response:', JSON.stringify(response.data));
     return Number(response.data.status);
   } catch (error) {
-    throw new Error(`Failed to get ZAP scan status: ${error.message}`);
+    // Log the full error response body for debugging
+    const detail = error.response?.data ? JSON.stringify(error.response.data) : error.message;
+    throw new Error(`Failed to get ZAP scan status: ${detail}`);
   }
 }
 
