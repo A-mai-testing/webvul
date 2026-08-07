@@ -1,7 +1,7 @@
 import type { ScanResponse } from '../types/scan';
 import { supabase } from './supabaseClient';
 
-const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3001';
+const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3001').replace(/\/$/, '');
 
 // Returns the current session's JWT or null if the user is not signed in.
 async function getAuthToken(): Promise<string | null> {
