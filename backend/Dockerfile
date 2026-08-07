@@ -1,5 +1,5 @@
 # ── Stage 1: deps ────────────────────────────────────────────────────────────
-FROM node:20-slim AS deps
+FROM node:20-bookworm-slim AS deps
 
 WORKDIR /app
 
@@ -7,11 +7,14 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
 # ── Stage 2: runtime ─────────────────────────────────────────────────────────
-FROM node:20-slim AS runtime
+FROM node:20-bookworm-slim AS runtime
 
-# Install nmap
+# Install nmap + dependencies required by @supabase/supabase-js (native WebSocket)
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends nmap && \
+    apt-get install -y --no-install-recommends \
+      nmap \
+      libuv1 \
+      ca-certificates && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
