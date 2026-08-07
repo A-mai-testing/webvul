@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const ZAP_API_BASE = 'http://localhost:8080/JSON';
+const ZAP_API_BASE = `${(process.env.ZAP_API_URL ?? 'http://localhost:8080').replace(/\/$/, '')}/JSON`;
 
 /**
  * Starts a ZAP Spider scan on the target URL.
