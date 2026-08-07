@@ -44,7 +44,7 @@ app.use(cors({
     return callback(null, false);
   },
 }));
-app.use(express.json());
+app.use(express.json({ limit: '5mb' }));
 
 // ── Auth middleware ───────────────────────────────────────────────────────────
 // Verifies the Supabase JWT sent by the frontend as "Authorization: Bearer <token>".
