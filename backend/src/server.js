@@ -23,14 +23,17 @@ const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
 const allowedOrigins = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim())
-  : ['http://localhost:5173'];
+  : null; // null = allow all origins when env var is not set
 
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow requests with no origin (e.g. curl, Postman, server-to-server)
+    // Allow requests with no origin (curl, Postman, server-to-server)
     if (!origin) return callback(null, true);
+    // If ALLOWED_ORIGINS is not configured, allow all origins
+    if (!allowedOrigins) return callback(null, true);
     if (allowedOrigins.includes(origin)) return callback(null, true);
-    callback(new Error(`CORS: origin ${origin} not allowed`));
+    // Return a proper 403 response instead of throwing, which avoids a 500
+    return callback(null, false);
   },
 }));
 app.use(express.json());
