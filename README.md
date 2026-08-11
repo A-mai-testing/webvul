@@ -4,8 +4,8 @@ An AI-powered web vulnerability scanner. Enter a target URL, and the Express bac
 
 ## Live Demo
 
-- **Frontend:** [https://web-vulnerability-platform.vercel.app](https://web-vulnerability-platform.vercel.app)
-- **Backend API:** [https://webvulnerabilityplatform-production.up.railway.app](https://webvulnerabilityplatform-production.up.railway.app)
+- **Web App:** [https://web-vulnerability-platform.vercel.app](https://web-vulnerability-platform.vercel.app)
+- **Credentials:** ID- admin@abc.com | Pass- 123456
 
 ## Features
 
