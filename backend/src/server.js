@@ -493,43 +493,6 @@ function buildZapFallbackInsight(alert) {
   };
 }
 
-function normalizeZapInsight(rawInsight, alert) {
-  const fallback = buildZapFallbackInsight(alert);
-
-  if (!rawInsight || typeof rawInsight !== 'object') {
-    return fallback;
-  }
-
-  return {
-    whatItIs: toSingleLine(rawInsight.whatItIs, fallback.whatItIs),
-    whyDangerous: toSingleLine(rawInsight.whyDangerous, fallback.whyDangerous),
-    exampleAttack: toSingleLine(rawInsight.exampleAttack, fallback.exampleAttack),
-    fix: toSingleLine(rawInsight.fix, fallback.fix),
-    secureCodeExample: toSingleLine(rawInsight.secureCodeExample, fallback.secureCodeExample),
-    codeLanguage: toSingleLine(rawInsight.codeLanguage, fallback.codeLanguage),
-    source: 'gemini',
-  };
-}
-
-function buildZapInsightPrompt(alert, targetUrl) {
-  return [
-    'You are a senior web application security analyst.',
-    'Explain this OWASP ZAP finding in plain language for a beginner.',
-    'Return only valid JSON with these exact keys: whatItIs, whyDangerous, exampleAttack, fix, secureCodeExample, codeLanguage.',
-    'Keep the response concise, specific, and practical.',
-    'Do not use markdown fences or extra commentary.',
-    'The secureCodeExample should be a short secure snippet or configuration example.',
-    '',
-    `Target URL: ${targetUrl}`,
-    `Alert name: ${alert?.alert ?? 'Unknown'}`,
-    `Risk: ${alert?.risk ?? 'Unknown'}`,
-    `Confidence: ${alert?.confidence ?? 'Unknown'}`,
-    `CWE: ${alert?.cweid ?? 'Unknown'}`,
-    `Affected URL: ${alert?.url ?? 'Unknown'}`,
-    `Description: ${alert?.description ?? 'Unavailable'}`,
-    `ZAP solution: ${alert?.solution ?? 'Unavailable'}`,
-  ].join('\n');
-}
 
 function buildZapOverviewPrompt(alerts, targetUrl) {
   const riskCounts = alerts.reduce(
@@ -557,57 +520,7 @@ function buildZapOverviewPrompt(alerts, targetUrl) {
   ].join('\n');
 }
 
-async function generateZapInsight(alert, targetUrl) {
-  if (!GEMINI_API_KEY) {
-    return buildZapFallbackInsight(alert);
-  }
-
-  try {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: buildZapInsightPrompt(alert, targetUrl) }],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.2,
-          },
-        }),
-      },
-    );
-
-    if (!response.ok) {
-      const errBody = await response.text().catch(() => '');
-      throw new Error(`Gemini request failed with status ${response.status}: ${errBody}`);
-    }
-
-    const payload = await response.json();
-    const text = payload?.candidates?.[0]?.content?.parts
-      ?.map((part) => part?.text ?? '')
-      .join('');
-
-    if (!text) {
-      throw new Error('Gemini returned an empty response.');
-    }
-
-    const parsed = JSON.parse(stripCodeFences(text));
-    return normalizeZapInsight(parsed, alert);
-  } catch (error) {
-    console.warn('Gemini enrichment failed:', error instanceof Error ? error.message : error);
-    return buildZapFallbackInsight(alert);
-  }
-}
-
-async function enrichZapAlerts(alerts, targetUrl) {
-  // Return alerts without individual AI insights — only the overview will use Gemini
+function enrichZapAlerts(alerts) {
   return alerts.map((alert) => ({
     ...alert,
     insight: buildZapFallbackInsight(alert),
@@ -853,7 +766,7 @@ app.get('/zap/alerts', requireAuth, async (request, response) => {
 
   try {
     const alerts = await getZapAlerts(targetUrl);
-    const enrichedAlerts = await enrichZapAlerts(alerts, targetUrl);
+    const enrichedAlerts = enrichZapAlerts(alerts);
     const overview = await generateZapOverview(enrichedAlerts, targetUrl);
     response.json({ success: true, alerts: enrichedAlerts, overview });
   } catch (error) {
