@@ -185,9 +185,39 @@ export default function Scanner() {
       const scanId = startData.scanId;
       setStatus('ZAP scan running. Polling progress...');
 
-      // 2. Poll Status
+      // 2. Poll Status — stop after 3 minutes (90 polls × 2s) or when done
+      const MAX_POLLS = 90;
+      let pollCount = 0;
+
+      const fetchAlerts = async () => {
+        setStatus('ZAP scan complete. Fetching alerts...');
+        const alertsRes = await fetch(
+          `${ZAP_API_BASE}/zap/alerts?url=${encodeURIComponent(targetUrl)}`,
+          { headers: authHeaders },
+        );
+        const alertsData = await alertsRes.json();
+        if (alertsData.success) {
+          setZapAlerts(alertsData.alerts);
+          setZapOverview(alertsData.overview ?? null);
+          setStatus('ZAP alerts retrieved successfully.');
+        } else {
+          throw new Error(alertsData.error || 'Failed to fetch ZAP alerts');
+        }
+        setIsZapScanning(false);
+      };
+
       const pollInterval = setInterval(async () => {
         try {
+          pollCount++;
+
+          // Timeout guard — fetch whatever alerts ZAP has so far
+          if (pollCount >= MAX_POLLS) {
+            clearInterval(pollInterval);
+            setStatus('ZAP scan timed out. Fetching partial results...');
+            await fetchAlerts();
+            return;
+          }
+
           const statusRes = await fetch(`${ZAP_API_BASE}/zap/status/${scanId}`, {
             headers: authHeaders,
           });
@@ -198,23 +228,7 @@ export default function Scanner() {
             
             if (statusData.status >= 100) {
               clearInterval(pollInterval);
-              setStatus('ZAP scan complete. Fetching alerts...');
-              
-              // 3. Fetch Alerts
-              const alertsRes = await fetch(
-                `${ZAP_API_BASE}/zap/alerts?url=${encodeURIComponent(targetUrl)}`,
-                { headers: authHeaders },
-              );
-              const alertsData = await alertsRes.json();
-              
-              if (alertsData.success) {
-                setZapAlerts(alertsData.alerts);
-                setZapOverview(alertsData.overview ?? null);
-                setStatus('ZAP alerts retrieved successfully.');
-              } else {
-                throw new Error(alertsData.error || 'Failed to fetch ZAP alerts');
-              }
-              setIsZapScanning(false);
+              await fetchAlerts();
             }
           }
         } catch (pollErr) {
@@ -346,15 +360,17 @@ export default function Scanner() {
         return;
       }
 
-      const parsed = await callAiVaptReport(scanResult, zapAlerts, session.access_token) as Omit<VaptReportData, 'targetUrl' | 'scanDate' | 'methodology'>;
+      const parsed = await callAiVaptReport(scanResult, zapAlerts, session.access_token) as Omit<VaptReportData, 'targetUrl' | 'scanDate' | 'methodology' | 'scanResult' | 'zapAlerts'>;
 
       setVaptReport({
-        targetUrl:   scanResult?.targetUrl ?? zapAlerts?.[0]?.url ?? url,
-        scanDate:    new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' }),
-        methodology: 'Passive black-box reconnaissance — no exploitation or authenticated testing.',
+        targetUrl:        scanResult?.targetUrl ?? zapAlerts?.[0]?.url ?? url,
+        scanDate:         new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' }),
+        methodology:      'Passive black-box reconnaissance — no exploitation or authenticated testing.',
         executiveSummary: parsed.executiveSummary,
         totalFindings:    parsed.totalFindings,
         findings:         parsed.findings,
+        scanResult:       scanResult,
+        zapAlerts:        zapAlerts,
       });
 
       // Show toast — auto-dismiss after 4s

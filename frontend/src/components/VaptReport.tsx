@@ -1,4 +1,6 @@
 import { useRef, useEffect } from 'react';
+import type { ScanResponse } from '../types/scan';
+import type { ZapAlert } from './ZapAlerts';
 
 // ─── Public types ─────────────────────────────────────────────────────────────
 
@@ -26,6 +28,9 @@ export interface VaptReportData {
     informational: number;
   };
   findings: VaptFinding[];
+  // Full scan data for detailed sections
+  scanResult: ScanResponse | null;
+  zapAlerts: ZapAlert[] | null;
 }
 
 interface VaptReportProps {
@@ -55,22 +60,31 @@ const BORDER_COLOR: Record<VaptFinding['riskLevel'], string> = {
   INFORMATIONAL: '#2980b9',
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// buildPrintHtml
-// Builds a fully self-contained HTML string for printing.
-// Called by Scanner.tsx handlePrint(), written into an iframe, then
-// iframe.contentWindow.print() is called — no timing issues, no blank pages.
-// ─────────────────────────────────────────────────────────────────────────────
+const ZAP_RISK_COLOR: Record<string, string> = {
+  High:          '#c0392b',
+  Medium:        '#e67e22',
+  Low:           '#f39c12',
+  Informational: '#2980b9',
+};
 
-function esc(s: string): string {
-  return s
+// ─── Escape helper ────────────────────────────────────────────────────────────
+
+function esc(s: string | null | undefined): string {
+  if (!s) return '';
+  return String(s)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// buildPrintHtml — fully self-contained HTML for browser print-to-PDF
+// ─────────────────────────────────────────────────────────────────────────────
+
 export function buildPrintHtml(report: VaptReportData): string {
+  const { scanResult, zapAlerts } = report;
+
   const total =
     report.totalFindings.critical +
     report.totalFindings.high +
@@ -78,6 +92,7 @@ export function buildPrintHtml(report: VaptReportData): string {
     report.totalFindings.low +
     report.totalFindings.informational;
 
+  // ── VAPT findings ──
   const findingsHtml = report.findings.map((f) => {
     const borderColor = BORDER_COLOR[f.riskLevel];
     const cfg = RISK_CFG[f.riskLevel];
@@ -102,181 +117,193 @@ export function buildPrintHtml(report: VaptReportData): string {
       </div>`;
   }).join('');
 
+  // ── Security headers section ──
+  let headersHtml = '';
+  if (scanResult?.headers?.length) {
+    const rows = scanResult.headers.map((h) => {
+      const statusColor = h.status === 'Present' ? '#27ae60' : '#c0392b';
+      const sevColor = h.severity === 'high' ? '#c0392b' : h.severity === 'medium' ? '#e67e22' : '#27ae60';
+      return `<tr>
+        <td class="mono" style="font-size:8pt">${esc(h.header)}</td>
+        <td style="color:${statusColor};font-weight:700">${esc(h.status)}</td>
+        <td style="color:${sevColor};text-transform:uppercase;font-size:7.5pt;font-weight:700">${esc(h.severity)}</td>
+        <td style="font-size:8pt">${esc(h.recommendation)}</td>
+      </tr>`;
+    }).join('');
+    headersHtml = `
+      <h2>Security Headers</h2>
+      <table class="data-table">
+        <thead><tr><th>Header</th><th>Status</th><th>Severity</th><th>Recommendation</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+  }
+
+  // ── SSL/TLS section ──
+  let sslHtml = '';
+  if (scanResult?.certificate) {
+    const c = scanResult.certificate;
+    const statusColor = c.expiryStatus === 'valid' ? '#27ae60' : c.expiryStatus === 'expiring-soon' ? '#e67e22' : '#c0392b';
+    sslHtml = `
+      <h2>SSL / TLS Certificate</h2>
+      <table class="meta">
+        <tbody>
+          <tr><th>Issuer</th><td>${esc(c.issuer)}</td></tr>
+          <tr><th>Valid From</th><td>${esc(c.validFrom ?? 'N/A')}</td></tr>
+          <tr><th>Expiry Date</th><td>${esc(c.expiryDate ?? 'N/A')}</td></tr>
+          <tr><th>Days Remaining</th><td>${c.daysRemaining !== null ? c.daysRemaining : 'N/A'}</td></tr>
+          <tr><th>TLS Version</th><td>${esc(c.tlsVersion ?? 'N/A')}</td></tr>
+          <tr><th>Status</th><td style="color:${statusColor};font-weight:700;text-transform:uppercase">${esc(c.expiryStatus)}</td></tr>
+          <tr><th>Note</th><td>${esc(c.note)}</td></tr>
+        </tbody>
+      </table>`;
+  }
+
+  // ── WHOIS / Domain section ──
+  let whoisHtml = '';
+  if (scanResult?.whois) {
+    const w = scanResult.whois;
+    whoisHtml = `
+      <h2>Domain Information (WHOIS)</h2>
+      <table class="meta">
+        <tbody>
+          <tr><th>Registrar</th><td>${esc(w.registrar)}</td></tr>
+          <tr><th>Organization</th><td>${esc(w.organization)}</td></tr>
+          <tr><th>Created</th><td>${esc(w.creationDate ? new Date(w.creationDate).toDateString() : 'N/A')}</td></tr>
+          <tr><th>Expires</th><td>${esc(w.expiryDate ? new Date(w.expiryDate).toDateString() : 'N/A')}</td></tr>
+          <tr><th>Last Updated</th><td>${esc(w.updatedDate ? new Date(w.updatedDate).toDateString() : 'N/A')}</td></tr>
+          <tr><th>Name Servers</th><td class="mono">${esc(w.nameServers.join(', ') || 'N/A')}</td></tr>
+          <tr><th>WHOIS Status</th><td style="text-transform:uppercase;font-weight:700">${esc(w.whoisStatus)}</td></tr>
+        </tbody>
+      </table>`;
+  }
+
+  // ── Port scan section ──
+  let nmapHtml = '';
+  if (scanResult?.nmap) {
+    const n = scanResult.nmap;
+    const portsHtml = n.ports.length
+      ? n.ports.map((p) => `<tr>
+          <td style="font-weight:700">${p.port}</td>
+          <td style="text-transform:uppercase">${esc(p.protocol)}</td>
+          <td>${esc(p.state)}</td>
+          <td>${esc(p.service)}</td>
+          <td class="mono" style="font-size:8pt">${esc(p.version)}</td>
+        </tr>`).join('')
+      : '<tr><td colspan="5" style="text-align:center;color:#888">No open ports detected</td></tr>';
+
+    nmapHtml = `
+      <h2>Port Scan Results</h2>
+      <p style="font-size:8.5pt;color:#555;margin-bottom:8pt">${esc(n.note)}</p>
+      <table class="data-table">
+        <thead><tr><th>Port</th><th>Protocol</th><th>State</th><th>Service</th><th>Version</th></tr></thead>
+        <tbody>${portsHtml}</tbody>
+      </table>`;
+  }
+
+  // ── ZAP alerts section ──
+  let zapHtml = '';
+  if (zapAlerts && zapAlerts.length > 0) {
+    const alertRows = zapAlerts.map((a) => {
+      const riskColor = ZAP_RISK_COLOR[a.risk] ?? '#888';
+      return `<tr>
+        <td style="font-weight:700;font-size:9pt">${esc(a.alert)}</td>
+        <td style="color:${riskColor};font-weight:700;text-transform:uppercase;font-size:8pt">${esc(a.risk)}</td>
+        <td style="font-size:8pt">${esc(a.confidence)}</td>
+        <td class="mono" style="font-size:7.5pt;word-break:break-all">${esc(a.url)}</td>
+        <td style="font-size:7.5pt">${esc(a.cweid ? `CWE-${a.cweid}` : 'N/A')}</td>
+      </tr>`;
+    }).join('');
+    zapHtml = `
+      <h2>OWASP ZAP Scan Alerts (${zapAlerts.length})</h2>
+      <table class="data-table">
+        <thead><tr><th>Alert</th><th>Risk</th><th>Confidence</th><th>URL</th><th>CWE</th></tr></thead>
+        <tbody>${alertRows}</tbody>
+      </table>`;
+  }
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>VAPT Report — ${esc(report.targetUrl)}</title>
+  <title>Security Report — ${esc(report.targetUrl)}</title>
   <style>
-    @page { size: A4 portrait; margin: 20mm 16mm 16mm 16mm; }
-
+    @page { size: A4 portrait; margin: 18mm 14mm 14mm 14mm; }
     *, *::before, *::after { box-sizing: border-box; }
-
     body {
-      margin: 0;
-      padding: 0;
-      background: #fff;
-      color: #111;
-      font-family: Arial, Helvetica, sans-serif;
-      font-size: 10pt;
-      line-height: 1.55;
+      margin: 0; padding: 0; background: #fff; color: #111;
+      font-family: Arial, Helvetica, sans-serif; font-size: 10pt; line-height: 1.55;
     }
 
-    /* ── Cover ── */
     h1 { font-size: 18pt; font-weight: 900; margin: 0 0 3pt; line-height: 1.2; color: #000; }
     .tagline { font-size: 9pt; color: #555; margin: 0 0 14pt; }
-
-    /* ── Section headings ── */
     h2 {
-      font-size: 12pt;
-      font-weight: 800;
-      color: #000;
-      border-bottom: 2px solid #222;
-      padding-bottom: 3pt;
-      margin: 16pt 0 8pt;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
+      font-size: 11pt; font-weight: 800; color: #000;
+      border-bottom: 2px solid #222; padding-bottom: 3pt;
+      margin: 18pt 0 8pt; text-transform: uppercase; letter-spacing: 0.04em;
     }
+    p { font-size: 10pt; line-height: 1.6; margin: 0 0 8pt; color: #222; }
 
-    /* ── Para ── */
-    p { font-size: 10pt; line-height: 1.6; margin: 0 0 10pt; color: #222; }
-
-    /* ── Meta table ── */
-    table.meta {
-      width: 100%;
-      border-collapse: collapse;
-      margin-bottom: 18pt;
-      font-size: 9.5pt;
-    }
+    /* Meta table (key-value) */
+    table.meta { width: 100%; border-collapse: collapse; margin-bottom: 14pt; font-size: 9.5pt; }
     table.meta th {
-      background: #f0f0f0;
-      border: 1px solid #bbb;
-      padding: 5px 9px;
-      font-weight: 700;
-      width: 22%;
-      text-align: left;
-      vertical-align: top;
-      color: #333;
+      background: #f0f0f0; border: 1px solid #bbb; padding: 5px 9px;
+      font-weight: 700; width: 22%; text-align: left; vertical-align: top; color: #333;
     }
-    table.meta td {
-      border: 1px solid #bbb;
-      padding: 5px 9px;
-      vertical-align: top;
-      color: #111;
-      word-break: break-all;
-    }
-    .mono-cell { font-family: 'Courier New', monospace; }
+    table.meta td { border: 1px solid #bbb; padding: 5px 9px; vertical-align: top; color: #111; word-break: break-all; }
 
-    /* ── Severity count table ── */
-    table.counts {
-      width: 100%;
-      border-collapse: collapse;
-      margin-bottom: 18pt;
-    }
+    /* Severity count table */
+    table.counts { width: 100%; border-collapse: collapse; margin-bottom: 14pt; }
     table.counts th {
-      border: 1px solid #bbb;
-      padding: 5px 8px;
-      background: #f0f0f0;
-      font-size: 8.5pt;
-      font-weight: 700;
-      text-align: center;
-      color: #333;
+      border: 1px solid #bbb; padding: 5px 8px; background: #f0f0f0;
+      font-size: 8.5pt; font-weight: 700; text-align: center; color: #333;
     }
     table.counts td {
-      border: 1px solid #bbb;
-      padding: 8px;
-      font-size: 16pt;
-      font-weight: 900;
-      text-align: center;
-      color: #111;
+      border: 1px solid #bbb; padding: 8px; font-size: 16pt;
+      font-weight: 900; text-align: center; color: #111;
     }
 
-    /* ── Finding block ── */
-    .finding {
-      border: 1px solid #ccc;
-      margin-bottom: 14pt;
-      page-break-inside: avoid;
-      border-radius: 2px;
+    /* Generic data table */
+    table.data-table { width: 100%; border-collapse: collapse; margin-bottom: 14pt; font-size: 8.5pt; }
+    table.data-table th {
+      background: #f0f0f0; border: 1px solid #bbb; padding: 5px 8px;
+      font-weight: 700; text-align: left; color: #333; white-space: nowrap;
     }
+    table.data-table td { border: 1px solid #ddd; padding: 5px 8px; vertical-align: top; color: #111; }
+    table.data-table tr:nth-child(even) td { background: #fafafa; }
 
-    /* Header row — flexbox, no float */
+    /* Finding blocks */
+    .finding { border: 1px solid #ccc; margin-bottom: 12pt; page-break-inside: avoid; border-radius: 2px; }
     .fhdr {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 8pt;
-      padding: 6pt 8pt;
-      background: #f7f7f7;
-      border-bottom: 1px solid #ddd;
+      display: flex; align-items: flex-start; justify-content: space-between;
+      gap: 8pt; padding: 6pt 8pt; background: #f7f7f7; border-bottom: 1px solid #ddd;
     }
     .fhdr-left { flex: 1; min-width: 0; }
-    .fid {
-      font-family: 'Courier New', monospace;
-      font-size: 8.5pt;
-      font-weight: 700;
-      color: #444;
-      display: block;
-      margin-bottom: 2pt;
-    }
-    .ftitle {
-      font-size: 10.5pt;
-      font-weight: 800;
-      color: #000;
-      display: block;
-      margin-bottom: 2pt;
-      line-height: 1.3;
-    }
+    .fid { font-family: 'Courier New', monospace; font-size: 8.5pt; font-weight: 700; color: #444; display: block; margin-bottom: 2pt; }
+    .ftitle { font-size: 10.5pt; font-weight: 800; color: #000; display: block; margin-bottom: 2pt; line-height: 1.3; }
     .fowasp { font-size: 8pt; color: #666; display: block; }
     .badge {
-      flex-shrink: 0;
-      font-size: 7.5pt;
-      font-weight: 900;
-      text-transform: uppercase;
-      letter-spacing: 0.1em;
-      padding: 2pt 7pt;
-      border-radius: 2px;
-      white-space: nowrap;
-      margin-top: 2pt;
+      flex-shrink: 0; font-size: 7.5pt; font-weight: 900; text-transform: uppercase;
+      letter-spacing: 0.1em; padding: 2pt 7pt; border-radius: 2px; white-space: nowrap; margin-top: 2pt;
     }
-
-    /* Body table */
     table.fbody { width: 100%; border-collapse: collapse; }
     table.fbody th {
-      width: 17%;
-      background: #fafafa;
-      border: 1px solid #e0e0e0;
-      padding: 5px 8px;
-      font-size: 8pt;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      vertical-align: top;
-      color: #555;
-      white-space: nowrap;
+      width: 17%; background: #fafafa; border: 1px solid #e0e0e0; padding: 5px 8px;
+      font-size: 8pt; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.06em; vertical-align: top; color: #555; white-space: nowrap;
     }
-    table.fbody td {
-      border: 1px solid #e0e0e0;
-      padding: 5px 8px;
-      font-size: 9.5pt;
-      vertical-align: top;
-      color: #111;
-      line-height: 1.5;
-    }
-    .mono { font-family: 'Courier New', monospace; font-size: 8.5pt; word-break: break-all; color: #1a1a1a; }
+    table.fbody td { border: 1px solid #e0e0e0; padding: 5px 8px; font-size: 9.5pt; vertical-align: top; color: #111; line-height: 1.5; }
 
-    /* Footer */
+    .mono { font-family: 'Courier New', monospace; font-size: 8.5pt; word-break: break-all; color: #1a1a1a; }
+    .mono-cell { font-family: 'Courier New', monospace; }
+
     .footer {
-      margin-top: 20pt;
-      padding-top: 5pt;
-      border-top: 1px solid #ccc;
-      font-size: 7.5pt;
-      color: #888;
-      text-align: center;
+      margin-top: 20pt; padding-top: 5pt; border-top: 1px solid #ccc;
+      font-size: 7.5pt; color: #888; text-align: center;
     }
   </style>
 </head>
 <body>
-  <h1>Vulnerability Assessment &amp; Penetration Testing Report</h1>
+  <h1>Security Assessment Report</h1>
   <p class="tagline">CyberP Automated Security Assessment — Passive black-box reconnaissance only</p>
 
   <table class="meta">
@@ -284,6 +311,7 @@ export function buildPrintHtml(report: VaptReportData): string {
       <tr><th>Target URL</th><td class="mono-cell">${esc(report.targetUrl)}</td></tr>
       <tr><th>Scan Date</th><td>${esc(report.scanDate)}</td></tr>
       <tr><th>Methodology</th><td>${esc(report.methodology)}</td></tr>
+      <tr><th>HTTP Status</th><td>${scanResult?.upstreamStatus ?? 'N/A'}</td></tr>
       <tr><th>Classification</th><td>Confidential — For authorised personnel only</td></tr>
     </tbody>
   </table>
@@ -293,10 +321,7 @@ export function buildPrintHtml(report: VaptReportData): string {
 
   <table class="counts">
     <thead>
-      <tr>
-        <th>Total</th><th>Critical</th><th>High</th>
-        <th>Medium</th><th>Low</th><th>Informational</th>
-      </tr>
+      <tr><th>Total</th><th>Critical</th><th>High</th><th>Medium</th><th>Low</th><th>Informational</th></tr>
     </thead>
     <tbody>
       <tr>
@@ -310,8 +335,14 @@ export function buildPrintHtml(report: VaptReportData): string {
     </tbody>
   </table>
 
+  ${headersHtml}
+  ${sslHtml}
+  ${whoisHtml}
+  ${nmapHtml}
+  ${zapHtml}
+
   <h2>Detailed Findings</h2>
-  ${findingsHtml}
+  ${findingsHtml || '<p style="color:#888">No AI-generated findings available.</p>'}
 
   <div class="footer">
     Generated by CyberP &mdash; ${esc(report.scanDate)} &mdash; ${esc(report.targetUrl)} &mdash; Confidential
@@ -324,6 +355,7 @@ export function buildPrintHtml(report: VaptReportData): string {
 
 export default function VaptReport({ report, onPrint, autoScroll = true }: VaptReportProps) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const { scanResult, zapAlerts } = report;
 
   useEffect(() => {
     if (!autoScroll) return;
@@ -341,14 +373,14 @@ export default function VaptReport({ report, onPrint, autoScroll = true }: VaptR
     report.totalFindings.informational;
 
   return (
-    <div ref={rootRef} id="vapt-report-root" className="space-y-8">
+    <div ref={rootRef} id="vapt-report-root" className="space-y-6">
 
-      {/* Cover */}
+      {/* ── Cover ── */}
       <div className="rounded-[2rem] border border-cyber-accent/40 bg-gradient-to-br from-cyber-panel via-cyber-panelAlt/80 to-cyber-bg p-8 shadow-glow">
         <div className="flex flex-wrap items-start justify-between gap-6">
           <div className="space-y-1">
             <p className="text-xs uppercase tracking-[0.4em] text-cyber-accent">CyberP — Automated Assessment</p>
-            <h1 className="text-3xl font-black tracking-tight text-cyber-text sm:text-4xl">VAPT Report</h1>
+            <h1 className="text-3xl font-black tracking-tight text-cyber-text sm:text-4xl">Security Report</h1>
             <p className="text-sm text-cyber-muted">Vulnerability Assessment &amp; Penetration Testing</p>
           </div>
           <button
@@ -361,21 +393,22 @@ export default function VaptReport({ report, onPrint, autoScroll = true }: VaptR
             Print / Export PDF
           </button>
         </div>
-        <div className="mt-6 grid gap-3 sm:grid-cols-3 rounded-2xl border border-white/10 bg-black/20 p-4 text-sm">
+        <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 rounded-2xl border border-white/10 bg-black/20 p-4 text-sm">
           {[
-            { label: 'Target',      value: report.targetUrl,   mono: true },
+            { label: 'Target',      value: report.targetUrl,   mono: true  },
             { label: 'Date',        value: report.scanDate,    mono: false },
+            { label: 'HTTP Status', value: scanResult?.upstreamStatus ? String(scanResult.upstreamStatus) : 'N/A', mono: false },
             { label: 'Methodology', value: report.methodology, mono: false },
           ].map(({ label, value, mono }) => (
             <div key={label}>
               <p className="text-xs uppercase tracking-widest text-cyber-muted">{label}</p>
-              <p className={`mt-1 break-all text-cyber-text ${mono ? 'font-mono' : ''}`}>{value}</p>
+              <p className={`mt-1 break-all text-cyber-text ${mono ? 'font-mono text-xs' : ''}`}>{value}</p>
             </div>
           ))}
         </div>
       </div>
 
-      {/* Executive Summary */}
+      {/* ── Executive Summary + counts ── */}
       <div className="rounded-[2rem] border border-cyber-line bg-cyber-panel/90 p-6 shadow-glow lg:p-8">
         <h2 className="text-xl font-black text-cyber-text">Executive Summary</h2>
         <p className="mt-4 text-sm leading-7 text-cyber-muted">{report.executiveSummary}</p>
@@ -401,11 +434,169 @@ export default function VaptReport({ report, onPrint, autoScroll = true }: VaptR
         </div>
       </div>
 
-      {/* Detailed Findings */}
+      {/* ── Security Headers ── */}
+      {scanResult?.headers && scanResult.headers.length > 0 && (
+        <div className="rounded-[2rem] border border-cyber-line bg-cyber-panel/90 p-6 shadow-glow lg:p-8">
+          <h2 className="text-xl font-black text-cyber-text mb-4">Security Headers</h2>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {scanResult.headers.map((h) => (
+              <div key={h.header} className="rounded-2xl border border-cyber-line bg-cyber-bg/70 p-4">
+                <div className="flex items-start justify-between gap-2 mb-2">
+                  <p className="text-sm font-semibold text-cyber-text font-mono">{h.header}</p>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[0.65rem] uppercase tracking-wider ${
+                    h.status === 'Present' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'
+                  }`}>{h.status}</span>
+                </div>
+                <p className="text-xs text-cyber-muted">{h.recommendation}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ── SSL + WHOIS side by side ── */}
+      {(scanResult?.certificate || scanResult?.whois) && (
+        <div className="grid gap-6 lg:grid-cols-2">
+
+          {/* SSL */}
+          {scanResult?.certificate && (
+            <div className="rounded-[2rem] border border-cyber-line bg-cyber-panel/90 p-6 shadow-glow">
+              <h2 className="text-lg font-black text-cyber-text mb-4">SSL / TLS Certificate</h2>
+              <dl className="space-y-2 text-sm">
+                {[
+                  { label: 'Issuer',         value: scanResult.certificate.issuer },
+                  { label: 'Valid From',      value: scanResult.certificate.validFrom ?? 'N/A' },
+                  { label: 'Expires',         value: scanResult.certificate.expiryDate ?? 'N/A' },
+                  { label: 'Days Remaining',  value: scanResult.certificate.daysRemaining !== null ? String(scanResult.certificate.daysRemaining) : 'N/A' },
+                  { label: 'TLS Version',     value: scanResult.certificate.tlsVersion ?? 'N/A' },
+                ].map(({ label, value }) => (
+                  <div key={label} className="flex justify-between gap-4 border-b border-white/5 pb-1">
+                    <dt className="text-cyber-muted">{label}</dt>
+                    <dd className="font-semibold text-cyber-text text-right">{value}</dd>
+                  </div>
+                ))}
+                <div className="flex justify-between gap-4 pt-1">
+                  <dt className="text-cyber-muted">Status</dt>
+                  <dd className={`font-bold uppercase text-sm ${
+                    scanResult.certificate.expiryStatus === 'valid' ? 'text-emerald-400'
+                    : scanResult.certificate.expiryStatus === 'expiring-soon' ? 'text-amber-400'
+                    : 'text-red-400'
+                  }`}>{scanResult.certificate.expiryStatus}</dd>
+                </div>
+              </dl>
+            </div>
+          )}
+
+          {/* WHOIS */}
+          {scanResult?.whois && (
+            <div className="rounded-[2rem] border border-cyber-line bg-cyber-panel/90 p-6 shadow-glow">
+              <h2 className="text-lg font-black text-cyber-text mb-4">Domain Information</h2>
+              <dl className="space-y-2 text-sm">
+                {[
+                  { label: 'Registrar',    value: scanResult.whois.registrar },
+                  { label: 'Organization', value: scanResult.whois.organization },
+                  { label: 'Created',      value: scanResult.whois.creationDate ? new Date(scanResult.whois.creationDate).toDateString() : 'N/A' },
+                  { label: 'Expires',      value: scanResult.whois.expiryDate ? new Date(scanResult.whois.expiryDate).toDateString() : 'N/A' },
+                  { label: 'Updated',      value: scanResult.whois.updatedDate ? new Date(scanResult.whois.updatedDate).toDateString() : 'N/A' },
+                ].map(({ label, value }) => (
+                  <div key={label} className="flex justify-between gap-4 border-b border-white/5 pb-1">
+                    <dt className="text-cyber-muted">{label}</dt>
+                    <dd className="font-semibold text-cyber-text text-right truncate max-w-[60%]">{value}</dd>
+                  </div>
+                ))}
+                {scanResult.whois.nameServers.length > 0 && (
+                  <div className="pt-1">
+                    <dt className="text-cyber-muted mb-1">Name Servers</dt>
+                    {scanResult.whois.nameServers.map((ns, i) => (
+                      <dd key={i} className="font-mono text-xs text-cyber-text">{ns}</dd>
+                    ))}
+                  </div>
+                )}
+              </dl>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── Port Scan ── */}
+      {scanResult?.nmap && (
+        <div className="rounded-[2rem] border border-cyber-line bg-cyber-panel/90 p-6 shadow-glow lg:p-8">
+          <h2 className="text-xl font-black text-cyber-text mb-2">Port Scan Results</h2>
+          <p className="text-sm text-cyber-muted mb-4">{scanResult.nmap.note}</p>
+          {scanResult.nmap.ports.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-cyber-line text-left">
+                    <th className="pb-2 pr-4 text-xs uppercase tracking-widest text-cyber-muted">Port</th>
+                    <th className="pb-2 pr-4 text-xs uppercase tracking-widest text-cyber-muted">Protocol</th>
+                    <th className="pb-2 pr-4 text-xs uppercase tracking-widest text-cyber-muted">State</th>
+                    <th className="pb-2 pr-4 text-xs uppercase tracking-widest text-cyber-muted">Service</th>
+                    <th className="pb-2 text-xs uppercase tracking-widest text-cyber-muted">Version</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {scanResult.nmap.ports.map((p) => (
+                    <tr key={`${p.protocol}-${p.port}`} className="border-b border-white/5">
+                      <td className="py-2 pr-4 font-mono font-bold text-cyber-accent">{p.port}</td>
+                      <td className="py-2 pr-4 uppercase text-cyber-text">{p.protocol}</td>
+                      <td className="py-2 pr-4">
+                        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                          p.state === 'open' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-cyber-muted'
+                        }`}>{p.state}</span>
+                      </td>
+                      <td className="py-2 pr-4 text-cyber-text">{p.service}</td>
+                      <td className="py-2 font-mono text-xs text-cyber-muted">{p.version}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="text-sm text-cyber-muted">No open ports detected.</p>
+          )}
+        </div>
+      )}
+
+      {/* ── ZAP Alerts summary table ── */}
+      {zapAlerts && zapAlerts.length > 0 && (
+        <div className="rounded-[2rem] border border-cyber-line bg-cyber-panel/90 p-6 shadow-glow lg:p-8">
+          <h2 className="text-xl font-black text-cyber-text mb-4">OWASP ZAP Alerts ({zapAlerts.length})</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-cyber-line text-left">
+                  <th className="pb-2 pr-4 text-xs uppercase tracking-widest text-cyber-muted">Alert</th>
+                  <th className="pb-2 pr-4 text-xs uppercase tracking-widest text-cyber-muted">Risk</th>
+                  <th className="pb-2 pr-4 text-xs uppercase tracking-widest text-cyber-muted">Confidence</th>
+                  <th className="pb-2 pr-4 text-xs uppercase tracking-widest text-cyber-muted">CWE</th>
+                  <th className="pb-2 text-xs uppercase tracking-widest text-cyber-muted">URL</th>
+                </tr>
+              </thead>
+              <tbody>
+                {zapAlerts.map((a, i) => {
+                  const riskCls = a.risk === 'High' ? 'text-red-400' : a.risk === 'Medium' ? 'text-amber-400' : a.risk === 'Low' ? 'text-yellow-300' : 'text-blue-400';
+                  return (
+                    <tr key={i} className="border-b border-white/5">
+                      <td className="py-2 pr-4 font-semibold text-cyber-text">{a.alert}</td>
+                      <td className={`py-2 pr-4 font-bold uppercase text-xs ${riskCls}`}>{a.risk}</td>
+                      <td className="py-2 pr-4 text-cyber-muted text-xs">{a.confidence}</td>
+                      <td className="py-2 pr-4 font-mono text-xs text-cyber-muted">{a.cweid ? `CWE-${a.cweid}` : 'N/A'}</td>
+                      <td className="py-2 font-mono text-xs text-cyber-muted truncate max-w-[200px]">{a.url}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ── Detailed AI Findings ── */}
       <div className="rounded-[2rem] border border-cyber-line bg-cyber-panel/90 p-6 shadow-glow lg:p-8">
         <h2 className="text-xl font-black text-cyber-text mb-6">Detailed Findings</h2>
         <div className="space-y-5">
-          {report.findings.map((f) => {
+          {report.findings.length > 0 ? report.findings.map((f) => {
             const cfg = RISK_CFG[f.riskLevel];
             return (
               <article key={f.id} className={`overflow-hidden rounded-2xl border border-cyber-line border-l-4 ${cfg.screenBorder} bg-cyber-bg/60`}>
@@ -439,9 +630,12 @@ export default function VaptReport({ report, onPrint, autoScroll = true }: VaptR
                 </div>
               </article>
             );
-          })}
+          }) : (
+            <p className="text-sm text-cyber-muted">No detailed findings available.</p>
+          )}
         </div>
       </div>
+
     </div>
   );
 }

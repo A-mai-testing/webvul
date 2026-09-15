@@ -1,19 +1,23 @@
-# Dependencies
+# ── Dependencies ──────────────────────────────────────────────────────────────
 node_modules/
 
-# Environment files — never commit real secrets
+# ── Environment / Secrets — NEVER commit ──────────────────────────────────────
 .env
 .env.local
 .env.*.local
 
-# Build output
+# ── Build output ──────────────────────────────────────────────────────────────
 dist/
 dist-ssr/
+build/
 
-# Vite cache
+# ── Vite cache ────────────────────────────────────────────────────────────────
 .vite/
 
-# Logs
+# ── TypeScript ────────────────────────────────────────────────────────────────
+*.tsbuildinfo
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
 logs/
 *.log
 npm-debug.log*
@@ -21,11 +25,12 @@ yarn-debug.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-# OS
+# ── OS ────────────────────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
+desktop.ini
 
-# Editor
+# ── Editor ────────────────────────────────────────────────────────────────────
 .vscode/*
 !.vscode/extensions.json
 .idea/
@@ -34,6 +39,14 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+*.swp
+*~
 
-# TypeScript
-*.tsbuildinfo
+# ── Testing ───────────────────────────────────────────────────────────────────
+coverage/
+.nyc_output/
+*.lcov
+
+# ── Misc ──────────────────────────────────────────────────────────────────────
+.eslintcache
+.stylelintcache
