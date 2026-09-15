@@ -37,6 +37,3 @@ Thumbs.db
 
 # TypeScript
 *.tsbuildinfo
-
-# Production env — contains real secrets
-.env.production
