@@ -360,7 +360,7 @@ export default function Scanner() {
         return;
       }
 
-      const parsed = await callAiVaptReport(scanResult, zapAlerts, session.access_token) as Omit<VaptReportData, 'targetUrl' | 'scanDate' | 'methodology' | 'scanResult' | 'zapAlerts'>;
+      const parsed = await callAiVaptReport(scanResult, zapAlerts, session.access_token) as Omit<VaptReportData, 'targetUrl' | 'scanDate' | 'methodology' | 'scanResult' | 'zapAlerts' | 'aiSummary'>;
 
       setVaptReport({
         targetUrl:        scanResult?.targetUrl ?? zapAlerts?.[0]?.url ?? url,
@@ -371,6 +371,7 @@ export default function Scanner() {
         findings:         parsed.findings,
         scanResult:       scanResult,
         zapAlerts:        zapAlerts,
+        aiSummary:        aiAnalysis,
       });
 
       // Show toast — auto-dismiss after 4s

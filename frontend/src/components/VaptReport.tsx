@@ -31,6 +31,8 @@ export interface VaptReportData {
   // Full scan data for detailed sections
   scanResult: ScanResponse | null;
   zapAlerts: ZapAlert[] | null;
+  // AI quick summary markdown (optional — may not be generated yet)
+  aiSummary: string | null;
 }
 
 interface VaptReportProps {
@@ -76,6 +78,36 @@ function esc(s: string | null | undefined): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+// ─── Markdown → HTML (for AI summary display) ────────────────────────────────
+
+function formatMarkdownForReport(markdown: string): string {
+  const lines = markdown.split('\n');
+  const out: string[] = [];
+  let inList = false;
+  const closeList = () => { if (inList) { out.push('</ul>'); inList = false; } };
+  for (const rawLine of lines) {
+    const line = rawLine.trimEnd();
+    if (!line.trim()) { closeList(); continue; }
+    if (/^### (.+)/.test(line)) { closeList(); out.push(`<h3>${applyInline(line.replace(/^### /, ''))}</h3>`); continue; }
+    if (/^## (.+)/.test(line))  { closeList(); out.push(`<h2>${applyInline(line.replace(/^## /, ''))}</h2>`); continue; }
+    if (/^# (.+)/.test(line))   { closeList(); out.push(`<h1>${applyInline(line.replace(/^# /, ''))}</h1>`); continue; }
+    if (/^[-*] (.+)/.test(line))   { if (!inList) { out.push('<ul>'); inList = true; } out.push(`<li>${applyInline(line.replace(/^[-*] /, ''))}</li>`); continue; }
+    if (/^\d+\. (.+)/.test(line)) { if (!inList) { out.push('<ul>'); inList = true; } out.push(`<li>${applyInline(line.replace(/^\d+\. /, ''))}</li>`); continue; }
+    if (/^---+$/.test(line.trim())) { closeList(); out.push('<hr />'); continue; }
+    closeList();
+    out.push(`<p>${applyInline(line)}</p>`);
+  }
+  closeList();
+  return out.join('\n');
+}
+
+function applyInline(text: string): string {
+  return text
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+    .replace(/`(.+?)`/g, '<code>$1</code>');
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -319,6 +351,28 @@ export function buildPrintHtml(report: VaptReportData): string {
   <h2>Executive Summary</h2>
   <p>${esc(report.executiveSummary)}</p>
 
+  ${report.aiSummary ? `
+  <h2>AI Quick Summary</h2>
+  <div style="background:#f9f9f9;border:1px solid #ddd;border-left:4px solid #27ae60;padding:10pt 12pt;margin-bottom:14pt;border-radius:2px;font-size:9.5pt;line-height:1.6;color:#111">
+    ${report.aiSummary
+      .split('\n')
+      .map((line) => {
+        const l = line.trimEnd();
+        if (!l.trim()) return '';
+        if (/^### (.+)/.test(l)) return `<h4 style="margin:8pt 0 3pt;font-size:9pt;font-weight:800;text-transform:uppercase;letter-spacing:0.04em">${esc(l.replace(/^### /, ''))}</h4>`;
+        if (/^## (.+)/.test(l))  return `<h3 style="margin:10pt 0 4pt;font-size:10pt;font-weight:800">${esc(l.replace(/^## /, ''))}</h3>`;
+        if (/^# (.+)/.test(l))   return `<h3 style="margin:10pt 0 4pt;font-size:11pt;font-weight:900">${esc(l.replace(/^# /, ''))}</h3>`;
+        if (/^[-*] (.+)/.test(l)) return `<li style="margin-left:14pt;margin-bottom:2pt">${esc(l.replace(/^[-*] /, ''))}</li>`;
+        return `<p style="margin:0 0 4pt">${esc(l)
+          .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*(.+?)\*/g, '<em>$1</em>')
+          .replace(/\`(.+?)\`/g, '<code style="font-family:Courier New,monospace;font-size:8pt;background:#eee;padding:1px 3px;border-radius:2px">$1</code>')
+        }</p>`;
+      })
+      .filter(Boolean)
+      .join('')}
+  </div>` : ''}
+
   <table class="counts">
     <thead>
       <tr><th>Total</th><th>Critical</th><th>High</th><th>Medium</th><th>Low</th><th>Informational</th></tr>
@@ -433,6 +487,34 @@ export default function VaptReport({ report, onPrint, autoScroll = true }: VaptR
           ))}
         </div>
       </div>
+
+      {/* ── AI Quick Summary ── */}
+      {report.aiSummary && (
+        <div className="rounded-[2rem] border border-cyber-accent/30 bg-cyber-panel/90 p-6 shadow-glow lg:p-8">
+          <div className="flex items-center gap-3 mb-4">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-cyber-accent/20">
+              <svg className="h-4 w-4 text-cyber-accent" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+            </span>
+            <h2 className="text-xl font-black text-cyber-text">AI Quick Summary</h2>
+            <span className="rounded-full border border-cyber-accent/30 bg-cyber-accent/10 px-2 py-0.5 text-[0.6rem] font-bold uppercase tracking-widest text-cyber-accent">Groq AI</span>
+          </div>
+          <div
+            className="prose-sm text-cyber-muted
+              [&_h1]:text-lg [&_h1]:font-black [&_h1]:text-cyber-text [&_h1]:mt-4 [&_h1]:mb-2
+              [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-cyber-text [&_h2]:mt-4 [&_h2]:mb-2 [&_h2]:border-b [&_h2]:border-cyber-line [&_h2]:pb-1
+              [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-cyber-accent [&_h3]:mt-3 [&_h3]:mb-1
+              [&_p]:leading-7 [&_p]:mb-2
+              [&_ul]:mt-1 [&_ul]:mb-3 [&_ul]:pl-5 [&_ul]:space-y-1
+              [&_li]:text-sm [&_li]:text-cyber-muted [&_li]:list-disc
+              [&_strong]:font-semibold [&_strong]:text-cyber-text
+              [&_code]:rounded [&_code]:bg-cyber-accent/10 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-xs [&_code]:font-mono [&_code]:text-cyber-accent
+              [&_hr]:border-white/10 [&_hr]:my-4"
+            dangerouslySetInnerHTML={{ __html: formatMarkdownForReport(report.aiSummary) }}
+          />
+        </div>
+      )}
 
       {/* ── Security Headers ── */}
       {scanResult?.headers && scanResult.headers.length > 0 && (
