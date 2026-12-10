@@ -1,0 +1,37 @@
+name: ArtifactTrust provenance build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+jobs:
+  provenance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Build release manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          jq -n --arg repository "$GITHUB_REPOSITORY" --arg commit "$GITHUB_SHA" \
+            --arg ref "$GITHUB_REF" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            '{repository: $repository, commit: $commit, ref: $ref, run: $run, attempt: $attempt}' \
+            > dist/release-manifest.json
+      - name: Sign build provenance
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: dist/release-manifest.json
+      - name: Collect signed bundle
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+        run: cp -- "$BUNDLE_PATH" dist/provenance.sigstore.json
+      - name: Publish verification files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: artifacttrust-verification
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
